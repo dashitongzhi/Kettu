@@ -22,6 +22,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { StarLine } from '@renderer/features/github-star/star-prompts'
 import type { KettuRole, Project, SessionSummary, StartNotice } from '@shared/agent-host'
 import { harnessOf } from '@shared/agents'
+import { serializeSessionMentionsPrompt } from '@shared/bot-session-mentions'
 import {
   buildProviderEffortOption,
   providerEffortOptionId,
@@ -158,6 +159,7 @@ import { attachmentContent, attachmentsBlock } from './composer/attachments'
 import { formatBrowserAnnotationsPrompt } from './composer/browser-annotations'
 import { mentionResolver, NO_SURFACES, pluginRefs, surfaceRefs } from './composer/chips'
 import { draftMentions } from './composer/plugin-mentions'
+import { draftSessionMentions } from './composer/session-mentions'
 import { mentionSurfacesOf } from './composer/mention-surfaces'
 import {
   hasMessage,
@@ -897,7 +899,10 @@ function DraftComposer({
           projectPath: taskPath,
           workflowId: entry.id,
           text: formatAttachedArtifactsPrompt(
-            formatBrowserAnnotationsPrompt(taken.prompt, taken.browserAnnotations),
+            formatBrowserAnnotationsPrompt(
+              serializeSessionMentionsPrompt(taken.prompt, taken.sessionMentions),
+              taken.browserAnnotations,
+            ),
             taken.artifacts,
           ),
           agentId,
@@ -1000,7 +1005,8 @@ function DraftComposer({
       }
       const preparedId = prepared?.summary?.id ?? null
       const rawText = editor.current?.text() ?? box.source.text
-      const withBrowser = formatBrowserAnnotationsPrompt(rawText, browserAnnotations)
+      const withSessions = serializeSessionMentionsPrompt(rawText, draftSessionMentions(draftKey))
+      const withBrowser = formatBrowserAnnotationsPrompt(withSessions, browserAnnotations)
       const baseText = formatAttachedArtifactsPrompt(withBrowser, artifacts)
       const text = aiGenerateMode
         ? [

@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import type { BotGrant } from './bots'
 import {
   filterGrantedBotSessions,
+  filterMentionableSessions,
   findSessionMentionTokens,
   isSessionMentionRef,
+  parseSessionMentionPrefix,
   referencedSessionMentions,
   serializeSessionMentionsPrompt,
   sessionMentionToken,
@@ -347,5 +349,146 @@ describe('session mention tokens, serialization, and parsing', () => {
         'hello\n\nReferenced project session (use `get_session`, `read_session_history`, or `send_message` with exact `id`):\n- malformed',
       ),
     ).toBeNull()
+  })
+})
+
+describe('parseSessionMentionPrefix', () => {
+  it('recognizes session and conversation prefixes case-insensitively with trailing colon', () => {
+    expect(parseSessionMentionPrefix('session:')).toEqual({ prefix: 'session:', query: '' })
+    expect(parseSessionMentionPrefix('Session:oauth')).toEqual({
+      prefix: 'Session:',
+      query: 'oauth',
+    })
+    expect(parseSessionMentionPrefix('sessions:fix')).toEqual({ prefix: 'sessions:', query: 'fix' })
+    expect(parseSessionMentionPrefix('conversation:login')).toEqual({
+      prefix: 'conversation:',
+      query: 'login',
+    })
+    expect(parseSessionMentionPrefix('conv:pr')).toEqual({ prefix: 'conv:', query: 'pr' })
+    expect(parseSessionMentionPrefix('chat:db')).toEqual({ prefix: 'chat:', query: 'db' })
+  })
+
+  it('ignores normal file queries that lack a trailing colon', () => {
+    expect(parseSessionMentionPrefix('')).toBeNull()
+    expect(parseSessionMentionPrefix('session')).toBeNull()
+    expect(parseSessionMentionPrefix('session-mentions.ts')).toBeNull()
+    expect(parseSessionMentionPrefix('conversation')).toBeNull()
+    expect(parseSessionMentionPrefix('other:foo')).toBeNull()
+  })
+})
+
+describe('filterMentionableSessions', () => {
+  it('orders active same-project sessions first, then cross-project/scratch, then archived', () => {
+    const candidates: BotSessionMentionCandidate[] = [
+      makeCandidate({
+        sessionId: 'sess_self',
+        title: 'Current session',
+        updatedAt: 900,
+      }),
+      makeCandidate({
+        sessionId: 'sess_archived_same',
+        title: 'Archived same project',
+        archivedAt: 850,
+        updatedAt: 850,
+      }),
+      makeCandidate({
+        sessionId: 'sess_other',
+        title: 'Other project work',
+        projectPath: '/Users/dev/other',
+        projectName: 'other',
+        updatedAt: 800,
+      }),
+      makeCandidate({
+        sessionId: 'sess_scratch',
+        title: 'Scratch note',
+        scratch: true,
+        projectPath: '/Users/dev/.kettu/scratch/1',
+        projectName: null,
+        updatedAt: 750,
+      }),
+      makeCandidate({
+        sessionId: 'sess_same_old',
+        title: 'Older same project',
+        updatedAt: 200,
+      }),
+      makeCandidate({
+        sessionId: 'sess_same_new',
+        title: 'Newer same project',
+        status: 'running',
+        updatedAt: 400,
+      }),
+      makeCandidate({
+        sessionId: 'sess_same_extra',
+        title: 'Extra folder in same project',
+        projectPath: '/Users/dev/kettu-docs',
+        projectOwnerPath: '/Users/dev/kettu',
+        updatedAt: 300,
+      }),
+      makeCandidate({ sessionId: 'sess_sub', origin: 'subagent', updatedAt: 999 }),
+      makeCandidate({ sessionId: 'sess_bot', origin: 'bot_main', updatedAt: 998 }),
+      makeCandidate({ sessionId: 'sess_prep', prepared: true, updatedAt: 997 }),
+      makeCandidate({ sessionId: 'sess_miss', missing: true, updatedAt: 996 }),
+    ]
+
+    const rows = filterMentionableSessions(candidates, {
+      currentHostId: null,
+      currentProjectPath: '/Users/dev/kettu',
+      excludeSessionId: 'sess_self',
+      scratchLabel: 'No project',
+    })
+
+    expect(rows.map((r) => r.sessionId)).toEqual([
+      'sess_same_new',
+      'sess_same_extra',
+      'sess_same_old',
+      'sess_other',
+      'sess_scratch',
+      'sess_archived_same',
+    ])
+    expect(rows[0]).toMatchObject({ sameProject: true, archived: false, running: true })
+    expect(rows[4]).toMatchObject({ sameProject: false, projectName: 'No project' })
+    expect(rows[5]).toMatchObject({ sameProject: true, archived: true })
+  })
+
+  it('filters by title, project, host, or id and translates remote host perspectives', () => {
+    const candidates: BotSessionMentionCandidate[] = [
+      makeCandidate({
+        sessionId: 'sess_local',
+        title: 'Local refactor',
+        clientHostId: null,
+        updatedAt: 100,
+      }),
+      makeCandidate({
+        sessionId: 'sess_remote',
+        title: 'Remote deploy',
+        clientHostId: 'host_b',
+        hostName: 'Build Box',
+        projectPath: '/srv/app',
+        projectName: 'app',
+        platform: 'linux',
+        updatedAt: 200,
+      }),
+    ]
+
+    const fromLocal = filterMentionableSessions(candidates, {
+      currentHostId: null,
+      query: 'build box',
+    })
+    expect(fromLocal).toHaveLength(1)
+    expect(fromLocal[0]).toMatchObject({
+      sessionId: 'sess_remote',
+      hostId: 'host_b',
+      clientHostId: 'host_b',
+      hostName: 'Build Box',
+    })
+
+    // From host_b without selfHostId, local sessions are skipped while same-host sessions map to null.
+    const fromRemote = filterMentionableSessions(candidates, {
+      currentHostId: 'host_b',
+      currentProjectPath: '/srv/app',
+    })
+    expect(
+      fromRemote.map((r) => ({ id: r.sessionId, hostId: r.hostId, same: r.sameProject })),
+    ).toEqual([{ id: 'sess_remote', hostId: null, same: true }])
   })
 })

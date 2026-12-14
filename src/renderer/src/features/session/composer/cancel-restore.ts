@@ -239,6 +239,7 @@ export function trackNewSessionSend(
     heldText: string
     heldMentions: readonly PluginMentionRef[]
     heldQuotes: readonly DraftQuote[]
+    heldSessionMentions?: readonly SessionMentionRef[]
     heldArtifacts: readonly AttachedArtifact[]
     heldBrowserAnnotations: readonly BrowserElementAnnotation[]
   },
@@ -254,7 +255,7 @@ export function trackNewSessionSend(
       extras: {
         mentions: input.heldMentions,
         quotes: referencedDraftQuotes(text, input.heldQuotes),
-        sessionMentions: [],
+        sessionMentions: input.heldSessionMentions ?? [],
         artifacts: input.heldArtifacts,
         browserAnnotations: input.heldBrowserAnnotations,
       },

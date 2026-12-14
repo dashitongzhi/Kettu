@@ -14,7 +14,11 @@ import { SparklesIcon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import type { DelegateTargetAgent } from '@shared/agent-host'
 import { ATTACHMENT_LIMIT } from '@shared/attachments'
-import { SESSION_MENTION_LIMIT, type GrantedBotSessionRow } from '@shared/bot-session-mentions'
+import {
+  parseSessionMentionPrefix,
+  SESSION_MENTION_LIMIT,
+  type MentionableSessionRow,
+} from '@shared/bot-session-mentions'
 import { resolveEmptyBackspaceAttachment } from '@shared/composer-attachments'
 import {
   clearMentionQuery,
@@ -81,6 +85,7 @@ import {
 import { GitHubRefFooter, GitHubRefHeading, GitHubRefItem } from './github-ref-popover'
 import {
   BrowseFilesMentionItem,
+  BrowseSessionsMentionItem,
   BrowserTabMentionItem,
   DelegateAgentMentionItem,
   MentionDivider,
@@ -91,6 +96,7 @@ import {
   PluginGroupNote,
   PluginItem,
   ProjectSessionMentionItem,
+  SessionBrowseHeading,
 } from './mention-popover'
 import { useMentionBrowserTabs, type BrowserTabMentionRow } from './mention-surfaces'
 import {
@@ -127,6 +133,7 @@ import { addDraftMention } from './plugin-mentions'
 import {
   addDraftSessionMention,
   useBotGrantedSessions,
+  useMentionableSessions,
   useMentionDelegateAgents,
 } from './session-mentions'
 import { useGitHubRefPicker, type GitHubRefPickerState } from './use-github-ref-picker'
@@ -145,9 +152,11 @@ import { useBoxText, type PromptBoxState } from './use-prompt-box'
 
 type BotMentionRow = { kind: 'bot'; bot: BotView }
 type DelegateAgentMentionRow = { kind: 'delegate_agent'; agent: DelegateTargetAgent }
-type ProjectSessionMentionRow = { kind: 'project_session'; session: GrantedBotSessionRow }
+type ProjectSessionMentionRow = { kind: 'project_session'; session: MentionableSessionRow }
 type BrowseFilesMentionRow = { kind: 'browse_files' }
+type BrowseSessionsMentionRow = { kind: 'browse_sessions' }
 const BROWSE_FILES_ROW: BrowseFilesMentionRow = { kind: 'browse_files' }
+const BROWSE_SESSIONS_ROW: BrowseSessionsMentionRow = { kind: 'browse_sessions' }
 
 type PopoverItem =
   | SlashCommand
@@ -155,6 +164,7 @@ type PopoverItem =
   | DelegateAgentMentionRow
   | ProjectSessionMentionRow
   | BrowseFilesMentionRow
+  | BrowseSessionsMentionRow
   | MentionRow
   | BrowserTabMentionRow
   | PluginRow
@@ -164,6 +174,8 @@ type PopoverItem =
 interface MentionView extends MentionList {
   inBotChat: boolean
   fileBrowseMode: boolean
+  sessionBrowseMode: boolean
+  sessionSearchQuery: string
   browseFolder: MentionBrowseFolder | null
   query: string
   projectSessions: ProjectSessionMentionRow[]
@@ -172,6 +184,8 @@ interface MentionView extends MentionList {
   bots: BotMentionRow[]
   delegateAgents: DelegateAgentMentionRow[]
   browseFiles: boolean
+  browseSessions: boolean
+  browseSessionsCount: number
   browserTabs: BrowserTabMentionRow[]
   plugins: PluginMentions
 }
@@ -195,6 +209,8 @@ const isProjectSessionRow = (item: PopoverItem): item is ProjectSessionMentionRo
   'kind' in item && item.kind === 'project_session'
 const isBrowseFilesRow = (item: PopoverItem): item is BrowseFilesMentionRow =>
   'kind' in item && item.kind === 'browse_files'
+const isBrowseSessionsRow = (item: PopoverItem): item is BrowseSessionsMentionRow =>
+  'kind' in item && item.kind === 'browse_sessions'
 const isMentionRow = (item: PopoverItem): item is MentionRow => 'positions' in item
 const isBrowserTabRow = (item: PopoverItem): item is BrowserTabMentionRow => 'browserTab' in item
 const isPluginRow = (item: PopoverItem): item is PluginRow => 'plugin' in item
@@ -448,6 +464,8 @@ export function PromptBox({
 
   // Tracks active "Reference files" browse mode and current drilled-in folder for this `@` trigger.
   const [browseScope, setBrowseScope] = useState<MentionBrowseScope | null>(null)
+  // Tracks active "Reference sessions" browse mode opened from the `@` menu entry.
+  const [sessionBrowseStart, setSessionBrowseStart] = useState<number | null>(null)
   const [highlightTarget, setHighlightTarget] = useState<string | null>(null)
   const canBrowseFiles = !box.noProject && projectPath !== null
   if (
@@ -459,7 +477,15 @@ export function PromptBox({
   ) {
     setBrowseScope(null)
     if (highlightTarget !== null) setHighlightTarget(null)
-  } else if (!shown && highlightTarget !== null) {
+  }
+  if (
+    sessionBrowseStart !== null &&
+    (!shown || inBotChat || mention?.start !== sessionBrowseStart)
+  ) {
+    setSessionBrowseStart(null)
+    if (highlightTarget !== null) setHighlightTarget(null)
+  }
+  if (!shown && highlightTarget !== null) {
     setHighlightTarget(null)
   }
   const fileBrowseMode =
@@ -470,6 +496,20 @@ export function PromptBox({
     browseScope.start === mention.start &&
     browseScope.projectPath === projectPath
   const browseFolder = fileBrowseMode ? browseScope.folder : null
+  const sessionPrefix =
+    shown && !inBotChat && !fileBrowseMode && mention
+      ? parseSessionMentionPrefix(mention.query)
+      : null
+  const sessionBrowseMode =
+    shown &&
+    !inBotChat &&
+    !fileBrowseMode &&
+    mention !== null &&
+    (sessionPrefix !== null ||
+      (sessionBrowseStart !== null && sessionBrowseStart === mention.start))
+  const sessionSearchQuery =
+    sessionPrefix !== null ? sessionPrefix.query : shown && mention ? mention.query : ''
+  const inDedicatedBrowse = fileBrowseMode || sessionBrowseMode
 
   const currentDelegateTarget = useDraftDelegateTarget(draft)
   const delegateAgents = useMentionDelegateAgents({
@@ -477,7 +517,7 @@ export function PromptBox({
     hostId,
     currentAgentId: agentId,
     enabled: canDelegate && !inBotChat,
-    query: shown && !fileBrowseMode ? mention!.query : null,
+    query: shown && !inDedicatedBrowse ? mention!.query : null,
   })
   const delegateAgentRows = useMemo<DelegateAgentMentionRow[]>(
     () => delegateAgents.rows.map((agent) => ({ kind: 'delegate_agent', agent })),
@@ -485,19 +525,29 @@ export function PromptBox({
   )
   const grantedSessions = useBotGrantedSessions(
     activeBotId,
-    shown && !fileBrowseMode ? mention!.query : null,
+    shown && !inDedicatedBrowse ? mention!.query : null,
     box.sessionId,
   )
-  const projectSessionRows = useMemo<ProjectSessionMentionRow[]>(
-    () => grantedSessions.rows.map((session) => ({ kind: 'project_session', session })),
-    [grantedSessions.rows],
-  )
+  const mentionableSessions = useMentionableSessions({
+    enabled: !inBotChat && !fileBrowseMode,
+    hostId,
+    projectPath,
+    excludeSessionId: box.sessionId,
+    query: shown && !inBotChat && !fileBrowseMode ? sessionSearchQuery : null,
+    limit: sessionBrowseMode ? 20 : mention?.query === '' ? 0 : 6,
+  })
+  const projectSessionRows = useMemo<ProjectSessionMentionRow[]>(() => {
+    const sourceRows = inBotChat ? grantedSessions.rows : mentionableSessions.rows
+    return sourceRows.map((session) => ({ kind: 'project_session', session }))
+  }, [inBotChat, grantedSessions.rows, mentionableSessions.rows])
   const botsById = useBotsStore((s) => s.byId)
   const botRows = useMemo<BotMentionRow[]>(() => {
-    if (!shown || !mention || fileBrowseMode) return []
+    if (!shown || !mention || inDedicatedBrowse) return []
     const q = mention.query.trim().toLowerCase()
     const limit =
-      q === '' && (delegateAgentRows.length > 0 || projectSessionRows.length > 0) ? 4 : 6
+      q === '' && (delegateAgentRows.length > 0 || (inBotChat && projectSessionRows.length > 0))
+        ? 4
+        : 6
     return sortedBots(botsById)
       .filter((b) => {
         if (activeBotId && b.id === activeBotId) return false
@@ -508,7 +558,8 @@ export function PromptBox({
   }, [
     shown,
     mention,
-    fileBrowseMode,
+    inDedicatedBrowse,
+    inBotChat,
     botsById,
     activeBotId,
     delegateAgentRows.length,
@@ -517,23 +568,27 @@ export function PromptBox({
   const files = useMentionList(
     draft,
     projectPath,
-    shown ? mention!.query : null,
+    shown && !sessionBrowseMode ? mention!.query : null,
     fileBrowseMode,
     browseFolder,
   )
-  const browseFiles = !fileBrowseMode && canBrowseFiles && mention?.query === ''
+  const browseFiles = !inDedicatedBrowse && canBrowseFiles && mention?.query === ''
+  const browseSessions =
+    !inBotChat && !inDedicatedBrowse && mention?.query === '' && mentionableSessions.totalCount > 0
   const showEmptySessionsNote =
-    inBotChat && !fileBrowseMode && mention?.query === '' && projectSessionRows.length === 0
+    inBotChat && !inDedicatedBrowse && mention?.query === '' && projectSessionRows.length === 0
   const browserTabs = useMentionBrowserTabs(
     box.sidePanel,
-    shown && !fileBrowseMode ? mention!.query : null,
+    shown && !inDedicatedBrowse ? mention!.query : null,
   )
-  const plugins = usePluginMentions(hostId, shown && !fileBrowseMode ? mention!.query : null)
+  const plugins = usePluginMentions(hostId, shown && !inDedicatedBrowse ? mention!.query : null)
   const mentions = useMemo<MentionView>(
     () => ({
       ...files,
       inBotChat,
       fileBrowseMode,
+      sessionBrowseMode,
+      sessionSearchQuery,
       browseFolder,
       query: shown && mention ? mention.query : '',
       projectSessions: projectSessionRows,
@@ -542,6 +597,8 @@ export function PromptBox({
       bots: botRows,
       delegateAgents: delegateAgentRows,
       browseFiles,
+      browseSessions,
+      browseSessionsCount: mentionableSessions.totalCount,
       browserTabs,
       plugins,
     }),
@@ -549,6 +606,8 @@ export function PromptBox({
       files,
       inBotChat,
       fileBrowseMode,
+      sessionBrowseMode,
+      sessionSearchQuery,
       browseFolder,
       shown,
       mention,
@@ -558,6 +617,8 @@ export function PromptBox({
       botRows,
       delegateAgentRows,
       browseFiles,
+      browseSessions,
+      mentionableSessions.totalCount,
       browserTabs,
       plugins,
     ],
@@ -566,15 +627,17 @@ export function PromptBox({
     !!files.files &&
     !(files.files.error && !files.files.paths.length && !files.files.folders.length)
   // With nothing typed it shows the unified delegation/Bot/session top zone and "Reference files"
-  // entry below a divider; typed, only while something matches.
+  // / "Reference sessions" entries below a divider; typed, only while something matches.
   const mentionOpen =
     shown &&
     (fileBrowseMode ||
+      sessionBrowseMode ||
       botRows.length > 0 ||
       delegateAgentRows.length > 0 ||
       projectSessionRows.length > 0 ||
       showEmptySessionsNote ||
       browseFiles ||
+      browseSessions ||
       (!inBotChat && files.noProject) ||
       files.used ||
       files.rows.length > 0 ||
@@ -633,11 +696,13 @@ export function PromptBox({
     ? resolveMentionMenuLayout({
         inBotChat: listing.inBotChat,
         fileBrowseMode: listing.fileBrowseMode,
+        sessionBrowseMode: listing.sessionBrowseMode,
         botCount: listing.bots.length,
         agentCount: listing.delegateAgents.length,
         sessionCount: listing.projectSessions.length,
         showEmptySessionsNote: listing.showEmptySessionsNote,
         hasBrowseFilesEntry: listing.browseFiles,
+        hasBrowseSessionsEntry: listing.browseSessions,
         fileCount: listing.rows.length,
         browserTabCount: listing.browserTabs.length,
         pluginVisible: listing.plugins.rows.length > 0 || listing.plugins.groups.some(shownNote),
@@ -647,17 +712,21 @@ export function PromptBox({
     showing === 'slash'
       ? slashMatches
       : listing
-        ? listing.fileBrowseMode
-          ? [...listing.rows]
-          : [
-              ...(listing.inBotChat ? listing.projectSessions : []),
-              ...listing.bots,
-              ...(!listing.inBotChat ? listing.delegateAgents : []),
-              ...(listing.browseFiles ? [BROWSE_FILES_ROW] : []),
-              ...listing.rows,
-              ...listing.browserTabs,
-              ...listing.plugins.rows,
-            ]
+        ? listing.sessionBrowseMode
+          ? [...listing.projectSessions]
+          : listing.fileBrowseMode
+            ? [...listing.rows]
+            : [
+                ...(listing.inBotChat ? listing.projectSessions : []),
+                ...listing.bots,
+                ...(!listing.inBotChat ? listing.delegateAgents : []),
+                ...(listing.browseFiles ? [BROWSE_FILES_ROW] : []),
+                ...listing.rows,
+                ...(listing.browseSessions ? [BROWSE_SESSIONS_ROW] : []),
+                ...(!listing.inBotChat ? listing.projectSessions : []),
+                ...listing.browserTabs,
+                ...listing.plugins.rows,
+              ]
         : hashListing
           ? hashListing.rows
           : []
@@ -729,7 +798,13 @@ export function PromptBox({
   const listKey = slashOpen
     ? `/${slash.start}:${slash.query}`
     : mentionOpen
-      ? `@${mention!.start}:${mention!.query}${fileBrowseMode ? `:browse:${browseFolderKey}` : ''}`
+      ? `@${mention!.start}:${mention!.query}${
+          sessionBrowseMode
+            ? ':browse:sessions'
+            : fileBrowseMode
+              ? `:browse:${browseFolderKey}`
+              : ''
+        }`
       : hashOpen
         ? `#${hash!.start}:${hash!.query}`
         : ''
@@ -738,7 +813,11 @@ export function PromptBox({
     ? rows.findIndex((item) =>
         highlightTarget === 'browse_files'
           ? isBrowseFilesRow(item)
-          : isMentionRow(item) && item.folder && mentionBrowseRestoreKey(item) === highlightTarget,
+          : highlightTarget === 'browse_sessions'
+            ? isBrowseSessionsRow(item)
+            : isMentionRow(item) &&
+              item.folder &&
+              mentionBrowseRestoreKey(item) === highlightTarget,
       )
     : -1
   if (highlight.list !== listKey) {
@@ -864,7 +943,14 @@ export function PromptBox({
   const chooseBrowseFiles = () => {
     if (!mention || !canBrowseFiles || !projectPath) return
     setHighlightTarget(null)
+    setSessionBrowseStart(null)
     setBrowseScope({ start: mention.start, projectPath, folder: null })
+  }
+  const chooseBrowseSessions = () => {
+    if (!mention || inBotChat) return
+    setHighlightTarget(null)
+    setBrowseScope(null)
+    setSessionBrowseStart(mention.start)
   }
   const chooseItem = (item: PopoverItem | undefined) => {
     if (!item) return
@@ -873,6 +959,7 @@ export function PromptBox({
     else if (isDelegateAgentRow(item)) chooseDelegateAgent(item)
     else if (isProjectSessionRow(item)) chooseProjectSession(item)
     else if (isBrowseFilesRow(item)) chooseBrowseFiles()
+    else if (isBrowseSessionsRow(item)) chooseBrowseSessions()
     else if (isBrowserTabRow(item)) chooseBrowserTab(item)
     else if (isPluginRow(item)) choosePlugin(item)
     else if (isMentionRow(item)) choose(item)
@@ -894,6 +981,7 @@ export function PromptBox({
     if (mentionOpen && mention) {
       setMentionDismissed(mention.start)
       setBrowseScope(null)
+      setSessionBrowseStart(null)
       setHighlightTarget(null)
     }
     if (hashOpen && hash) setHashDismissed(hash.start)
@@ -938,8 +1026,14 @@ export function PromptBox({
     })
   }
 
-  // Left arrow or breadcrumb back button steps up one directory level, or exits browse mode at root.
+  // Left arrow or back button steps up one directory level, or exits file/session browse mode.
   const navigateUp = () => {
+    if (sessionBrowseMode) {
+      clearActiveMentionQuery()
+      setHighlightTarget('browse_sessions')
+      setSessionBrowseStart(null)
+      return
+    }
     if (!browseScope) return
     clearActiveMentionQuery()
     if (browseScope.folder !== null) {
@@ -1002,8 +1096,10 @@ export function PromptBox({
         caret: liveCaret,
         query: mention.query,
         fileBrowseMode,
+        sessionBrowseMode,
         hasBrowseFolder: browseFolder !== null,
         activeIsBrowseFiles: Boolean(row && isBrowseFilesRow(row)),
+        activeIsBrowseSessions: Boolean(row && isBrowseSessionsRow(row)),
         activeIsFolder: Boolean(row && isMentionRow(row) && row.folder),
       })
       if (arrowAction === 'enter_folder' && row && isMentionRow(row) && row.folder) {
@@ -1014,6 +1110,11 @@ export function PromptBox({
       if (arrowAction === 'enter_browse_files') {
         event.preventDefault()
         chooseBrowseFiles()
+        return true
+      }
+      if (arrowAction === 'enter_browse_sessions') {
+        event.preventDefault()
+        chooseBrowseSessions()
         return true
       }
       if (arrowAction === 'navigate_up') {
@@ -1028,10 +1129,21 @@ export function PromptBox({
         setBrowseScope(null)
         return true
       }
+      if (sessionBrowseMode && sessionPrefix === null && mention && mention.query === '') {
+        setHighlightTarget('browse_sessions')
+        setSessionBrowseStart(null)
+        return true
+      }
       dismiss()
       return true
     }
-    if (event.key === 'Enter' && !modified && mentionOpen && fileBrowseMode && rows.length === 0) {
+    if (
+      event.key === 'Enter' &&
+      !modified &&
+      mentionOpen &&
+      (fileBrowseMode || sessionBrowseMode) &&
+      rows.length === 0
+    ) {
       event.preventDefault()
       return true
     }
@@ -1103,14 +1215,20 @@ export function PromptBox({
   const mentionBotsStart = listing && listing.inBotChat ? listing.projectSessions.length : 0
   const mentionAgentsStart = mentionBotsStart + (listing ? listing.bots.length : 0)
   const mentionTopCount =
-    !listing || listing.fileBrowseMode
+    !listing || listing.fileBrowseMode || listing.sessionBrowseMode
       ? 0
       : (listing.inBotChat ? listing.projectSessions.length : 0) +
         listing.bots.length +
         (!listing.inBotChat ? listing.delegateAgents.length : 0)
   const mentionBrowseIndex = mentionTopCount
   const mentionFilesStart = mentionTopCount + (listing?.browseFiles ? 1 : 0)
-  const mentionBrowserTabsStart = mentionFilesStart + (listing?.rows.length ?? 0)
+  const mentionBrowseSessionsIndex = mentionFilesStart + (listing?.rows.length ?? 0)
+  const mentionWorkspaceSessionsStart = listing?.sessionBrowseMode
+    ? 0
+    : mentionBrowseSessionsIndex + (listing?.browseSessions ? 1 : 0)
+  const mentionBrowserTabsStart =
+    mentionWorkspaceSessionsStart +
+    (listing && !listing.inBotChat ? listing.projectSessions.length : 0)
   const mentionPluginsBaseStart = mentionBrowserTabsStart + (listing?.browserTabs.length ?? 0)
 
   return (
@@ -1200,6 +1318,8 @@ export function PromptBox({
             >
               {hashListing ? (
                 <GitHubRefHeading id={`${listId}-label`} picker={hashListing} />
+              ) : listing && listing.sessionBrowseMode ? (
+                <SessionBrowseHeading id={`${listId}-label`} onBack={navigateUp} />
               ) : listing && listing.fileBrowseMode ? (
                 <MentionHeading
                   id={`${listId}-label`}
@@ -1225,12 +1345,18 @@ export function PromptBox({
                 role="listbox"
                 id={listId}
                 aria-labelledby={
-                  showing === 'slash' || hashListing || Boolean(listing?.fileBrowseMode)
+                  showing === 'slash' ||
+                  hashListing ||
+                  Boolean(listing?.fileBrowseMode) ||
+                  Boolean(listing?.sessionBrowseMode)
                     ? `${listId}-label`
                     : undefined
                 }
                 aria-label={
-                  showing !== 'slash' && !hashListing && !listing?.fileBrowseMode
+                  showing !== 'slash' &&
+                  !hashListing &&
+                  !listing?.fileBrowseMode &&
+                  !listing?.sessionBrowseMode
                     ? label
                     : undefined
                 }
@@ -1405,37 +1531,91 @@ export function PromptBox({
                         })}
                       </div>
                     )}
-                    {!listing.fileBrowseMode && listing.browserTabs.length > 0 && (
+                    {mentionLayout.showWorkspaceSessionsGroup && (
                       <div
                         role="group"
-                        aria-labelledby={`${listId}-browser-tabs`}
+                        aria-labelledby={
+                          listing.sessionBrowseMode
+                            ? `${listId}-label`
+                            : `${listId}-workspace-sessions`
+                        }
                         className={cn(
-                          (listing.browseFiles || listing.rows.length > 0) &&
+                          !listing.sessionBrowseMode &&
+                            (listing.browseFiles || listing.rows.length > 0) &&
                             'mt-1 border-t border-subtle pt-1',
                         )}
                       >
-                        <div
-                          id={`${listId}-browser-tabs`}
-                          className="flex h-6.5 shrink-0 items-center px-2 text-small font-medium text-tertiary"
-                        >
-                          {t('mentions.browserTabs')}
-                        </div>
-                        {listing.browserTabs.map((row, i) => {
-                          const index = mentionBrowserTabsStart + i
+                        {!listing.sessionBrowseMode && (
+                          <div
+                            id={`${listId}-workspace-sessions`}
+                            className="flex h-6.5 shrink-0 items-center justify-between gap-2 px-2 text-small font-medium text-tertiary"
+                          >
+                            <span className="shrink-0">{t('mentions.sessions')}</span>
+                            <span className="min-w-0 truncate text-caption font-normal text-tertiary">
+                              {t('mentions.referenceSessionsHint')}
+                            </span>
+                          </div>
+                        )}
+                        {listing.browseSessions && (
+                          <BrowseSessionsMentionItem
+                            id={optionId(mentionBrowseSessionsIndex)}
+                            count={listing.browseSessionsCount}
+                            highlighted={mentionBrowseSessionsIndex === active}
+                            onHighlight={() => highlightRow(mentionBrowseSessionsIndex)}
+                            onChoose={chooseBrowseSessions}
+                          />
+                        )}
+                        {listing.projectSessions.map((row, i) => {
+                          const index = mentionWorkspaceSessionsStart + i
                           return (
-                            <BrowserTabMentionItem
-                              key={row.id}
+                            <ProjectSessionMentionItem
+                              key={row.session.sessionId}
                               id={optionId(index)}
-                              row={row}
+                              row={row.session}
                               highlighted={index === active}
                               onHighlight={() => highlightRow(index)}
-                              onChoose={chooseBrowserTab}
+                              onChoose={() => chooseProjectSession(row)}
                             />
                           )
                         })}
                       </div>
                     )}
                     {!listing.fileBrowseMode &&
+                      !listing.sessionBrowseMode &&
+                      listing.browserTabs.length > 0 && (
+                        <div
+                          role="group"
+                          aria-labelledby={`${listId}-browser-tabs`}
+                          className={cn(
+                            (listing.browseFiles ||
+                              listing.rows.length > 0 ||
+                              mentionLayout.showWorkspaceSessionsGroup) &&
+                              'mt-1 border-t border-subtle pt-1',
+                          )}
+                        >
+                          <div
+                            id={`${listId}-browser-tabs`}
+                            className="flex h-6.5 shrink-0 items-center px-2 text-small font-medium text-tertiary"
+                          >
+                            {t('mentions.browserTabs')}
+                          </div>
+                          {listing.browserTabs.map((row, i) => {
+                            const index = mentionBrowserTabsStart + i
+                            return (
+                              <BrowserTabMentionItem
+                                key={row.id}
+                                id={optionId(index)}
+                                row={row}
+                                highlighted={index === active}
+                                onHighlight={() => highlightRow(index)}
+                                onChoose={chooseBrowserTab}
+                              />
+                            )
+                          })}
+                        </div>
+                      )}
+                    {!listing.fileBrowseMode &&
+                      !listing.sessionBrowseMode &&
                       listing.plugins.groups.map((group, g) => {
                         const start = mentionPluginsBaseStart + listing.plugins.starts[g]!
                         if (group.items.length === 0 && !shownNote(group)) return null
@@ -1447,6 +1627,7 @@ export function PromptBox({
                             className={cn(
                               (listing.browseFiles ||
                                 listing.rows.length > 0 ||
+                                mentionLayout.showWorkspaceSessionsGroup ||
                                 listing.browserTabs.length > 0 ||
                                 g > 0) &&
                                 'mt-1 border-t border-subtle pt-1',
@@ -1492,6 +1673,7 @@ export function PromptBox({
                       !isDelegateAgentRow(item) &&
                       !isProjectSessionRow(item) &&
                       !isBrowseFilesRow(item) &&
+                      !isBrowseSessionsRow(item) &&
                       !isMentionRow(item) &&
                       !isBrowserTabRow(item) &&
                       !isPluginRow(item) ? (
@@ -1521,20 +1703,23 @@ export function PromptBox({
                 <MentionFooter
                   list={listing}
                   browseMode={listing.fileBrowseMode}
+                  sessionBrowseMode={listing.sessionBrowseMode}
+                  sessionRowCount={listing.projectSessions.length}
                   browseFolder={listing.browseFolder}
-                  query={listing.query}
+                  query={listing.sessionBrowseMode ? listing.sessionSearchQuery : listing.query}
                   more={
-                    listing.fileBrowseMode
+                    listing.fileBrowseMode || listing.sessionBrowseMode
                       ? 0
                       : listing.projectSessions.length +
                         listing.bots.length +
                         listing.delegateAgents.length +
                         (listing.browseFiles ? 1 : 0) +
+                        (listing.browseSessions ? 1 : 0) +
                         listing.browserTabs.length +
                         listing.plugins.rows.length
                   }
                   activeRow={activeMentionRow}
-                  suppressNoProject={listing.inBotChat}
+                  suppressNoProject={listing.inBotChat || listing.sessionBrowseMode}
                 />
               )}
               {hashListing && <GitHubRefFooter picker={hashListing} />}

@@ -20,6 +20,29 @@ export const SESSION_MENTION_LIMIT = 12
 const SESSION_TOKEN_RE = /\[\[session:([A-Za-z0-9_-]+)\]\]/g
 const SESSION_TOKEN_ID_RE = /^[A-Za-z0-9_-]+$/
 
+const SESSION_MENTION_PREFIX_RE = /^(sessions?|conversations?|conv|chat):(.*)$/i
+
+export interface ParsedSessionMentionPrefix {
+  /** Matched trigger prefix including trailing colon (e.g. `session:` or `conversation:`). */
+  prefix: string
+  /** Filter query typed after the colon. */
+  query: string
+}
+
+/**
+ * Recognizes explicit session-search prefixes typed after `@` (such as `@session:`,
+ * `@conversation:`, `@conv:`, or `@chat:`) so users can jump straight to session search without
+ * colliding with file names like `session-mentions.ts`.
+ */
+export function parseSessionMentionPrefix(query: string): ParsedSessionMentionPrefix | null {
+  const match = SESSION_MENTION_PREFIX_RE.exec(query)
+  if (!match) return null
+  return {
+    prefix: `${match[1]!}:`,
+    query: match[2]!,
+  }
+}
+
 const SINGLE_HEADER =
   'Referenced project session (use `get_session`, `read_session_history`, or `send_message` with exact `id`):'
 const PLURAL_HEADER =
@@ -97,11 +120,11 @@ export interface BotSessionMentionCandidate {
   platform: Platform
 }
 
-/** A granted project session row displayed in a Bot chat's `@` menu. */
-export interface GrantedBotSessionRow {
+/** A project or scratch session row displayed in the `@` mention menu. */
+export interface MentionableSessionRow {
   sessionId: string
   title: string
-  /** Host id from the Bot's perspective (null when local to the Bot). */
+  /** Host id from the consuming session's perspective (null when on the same host). */
   hostId: string | null
   /** Client-perspective host id (null when local to this window). */
   clientHostId: string | null
@@ -111,8 +134,37 @@ export interface GrantedBotSessionRow {
   status: SessionSummary['status']
   running: boolean
   needsApproval: boolean
+  archived?: boolean
+  sameProject?: boolean
   updatedAt: number
+}
+
+/** A granted project session row displayed in a Bot chat's `@` menu. */
+export interface GrantedBotSessionRow extends MentionableSessionRow {
   grantLevel: BotGrantLevel
+}
+
+export interface FilterMentionableSessionsOptions {
+  /** Host where the current session lives (null for this computer, paired hostId for remote). */
+  currentHostId: string | null
+  /** This window's own host id when the current session lives on a remote paired host. */
+  selfHostId?: string | null
+  /** Current session's raw host project path, used to prioritize same-project sessions. */
+  currentProjectPath?: string | null
+  /** Owning project's raw host path when the current session is in an additional folder. */
+  currentProjectOwnerPath?: string | null
+  /** Current session id to exclude so a session never references itself. */
+  excludeSessionId?: string | null
+  /** Whether archived user sessions are included (sorted after active sessions). Defaults to true. */
+  includeArchived?: boolean
+  /** Optional free-text filter typed after `@` or after a session prefix. */
+  query?: string
+  /** Maximum rows returned; defaults to 16. */
+  limit?: number
+  /** Fallback title when a session has no title yet. */
+  untitledLabel?: string
+  /** Display label for scratch (No project) sessions. */
+  scratchLabel?: string
 }
 
 export interface FilterGrantedBotSessionsOptions {
@@ -455,5 +507,126 @@ export function filterGrantedBotSessions(
   }
 
   matched.sort((a, b) => b.updatedAt - a.updatedAt || a.sessionId.localeCompare(b.sessionId))
+  return matched.slice(0, Math.max(0, limit))
+}
+
+function normalizeSessionComparePath(raw: string, platform: Platform): string {
+  const normalized = raw.replace(/\\/g, '/').replace(/\/+$/, '')
+  return platform === 'win32' || platform === 'darwin' ? normalized.toLowerCase() : normalized
+}
+
+function isSameProjectCandidate(
+  candidate: Pick<
+    BotSessionMentionCandidate,
+    'clientHostId' | 'projectPath' | 'projectOwnerPath' | 'platform' | 'scratch'
+  >,
+  currentHostId: string | null,
+  currentProjectPath: string | null,
+  currentProjectOwnerPath: string | null,
+): boolean {
+  if (candidate.scratch || !currentProjectPath) return false
+  if (candidate.clientHostId !== currentHostId) return false
+  const currentSet = new Set<string>([
+    normalizeSessionComparePath(currentProjectPath, candidate.platform),
+  ])
+  if (currentProjectOwnerPath) {
+    currentSet.add(normalizeSessionComparePath(currentProjectOwnerPath, candidate.platform))
+  }
+  if (currentSet.has(normalizeSessionComparePath(candidate.projectPath, candidate.platform))) {
+    return true
+  }
+  if (
+    candidate.projectOwnerPath &&
+    currentSet.has(normalizeSessionComparePath(candidate.projectOwnerPath, candidate.platform))
+  ) {
+    return true
+  }
+  return false
+}
+
+/**
+ * Filters known user sessions for normal composer `@` session mentions, prioritizing unarchived
+ * and same-project sessions before cross-project and archived ones, sorted by `updatedAt` desc.
+ */
+export function filterMentionableSessions(
+  candidates: readonly BotSessionMentionCandidate[],
+  options: FilterMentionableSessionsOptions,
+): MentionableSessionRow[] {
+  const {
+    currentHostId,
+    selfHostId = null,
+    currentProjectPath = null,
+    currentProjectOwnerPath = null,
+    excludeSessionId = null,
+    includeArchived = true,
+    query = '',
+    limit = 16,
+    untitledLabel = 'Untitled session',
+    scratchLabel = 'No project',
+  } = options
+
+  const needle = query.trim().toLowerCase()
+  const matched: MentionableSessionRow[] = []
+
+  for (const candidate of candidates) {
+    if (candidate.origin !== 'user') continue
+    if (candidate.prepared || candidate.missing) continue
+    const archived = candidate.archivedAt !== null
+    if (!includeArchived && archived) continue
+    if (excludeSessionId && candidate.sessionId === excludeSessionId) continue
+    const rawPath = candidate.projectPath.trim()
+    if (!rawPath) continue
+
+    const targetHostId = toBotPerspectiveHostId(candidate.clientHostId, currentHostId, selfHostId)
+    if (targetHostId === undefined) continue
+
+    const title = singleLineText(candidate.title ?? '') || untitledLabel
+    const projectName = candidate.scratch
+      ? scratchLabel
+      : singleLineText(candidate.projectName ?? '') ||
+        botProjectBasename(rawPath, candidate.platform) ||
+        rawPath
+    const hostName = candidate.hostName ? singleLineText(candidate.hostName) || null : null
+
+    if (needle !== '') {
+      const hay =
+        `${title}\n${projectName}\n${rawPath}\n${hostName ?? ''}\n${candidate.sessionId}`.toLowerCase()
+      if (!hay.includes(needle)) continue
+    }
+
+    const running = candidate.status === 'running' || candidate.status === 'starting'
+    const needsApproval =
+      (candidate.permissionCount ?? 0) > 0 || candidate.attention === 'permission'
+    const sameProject = isSameProjectCandidate(
+      candidate,
+      currentHostId,
+      currentProjectPath,
+      currentProjectOwnerPath,
+    )
+
+    matched.push({
+      sessionId: candidate.sessionId,
+      title,
+      hostId: targetHostId,
+      clientHostId: candidate.clientHostId,
+      hostName,
+      projectPath: rawPath,
+      projectName,
+      status: candidate.status,
+      running,
+      needsApproval,
+      archived,
+      sameProject,
+      updatedAt: candidate.updatedAt,
+    })
+  }
+
+  matched.sort((a, b) => {
+    const archivedDiff = Number(Boolean(a.archived)) - Number(Boolean(b.archived))
+    if (archivedDiff !== 0) return archivedDiff
+    const projectDiff = Number(Boolean(b.sameProject)) - Number(Boolean(a.sameProject))
+    if (projectDiff !== 0) return projectDiff
+    return b.updatedAt - a.updatedAt || a.sessionId.localeCompare(b.sessionId)
+  })
   return matched.slice(0, Math.max(0, limit))
 }

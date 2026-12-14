@@ -15,16 +15,20 @@ export interface MentionMenuLayoutInput {
   inBotChat: boolean
   /** True when the user clicked into the dedicated "Reference files" browse view. */
   fileBrowseMode: boolean
+  /** True when the user opened the dedicated "Reference sessions" view (via entry or `@session:`). */
+  sessionBrowseMode?: boolean
   /** Number of matching Bot rows in the top section. */
   botCount: number
   /** Number of matching delegatable Agent rows in the top section. */
   agentCount: number
-  /** Number of matching granted project session rows (Bot chat only). */
+  /** Number of matching session rows (Bot granted sessions or normal referenceable sessions). */
   sessionCount: number
   /** True when the Bot chat should display a muted empty note for Project sessions. */
   showEmptySessionsNote: boolean
   /** True when the clickable "Reference files" browse entry row is displayed. */
   hasBrowseFilesEntry: boolean
+  /** True when the clickable "Reference sessions" browse entry row is displayed (non-Bot chats). */
+  hasBrowseSessionsEntry?: boolean
   /** Number of workspace file/folder rows currently shown. */
   fileCount: number
   /** Number of matching browser tab rows. */
@@ -36,7 +40,7 @@ export interface MentionMenuLayoutInput {
 export interface MentionMenuLayout {
   /** Whether the upper delegation / Bot / project-session zone is shown. */
   showTopZone: boolean
-  /** Whether the lower workspace resource zone ("Reference files", browser tabs, plugins) is shown. */
+  /** Whether the lower workspace resource zone ("Reference files", sessions, browser tabs, plugins) is shown. */
   showBottomZone: boolean
   /** Whether a clear visual divider separates the upper and lower zones. */
   showDivider: boolean
@@ -48,6 +52,8 @@ export interface MentionMenuLayout {
   showAgentsGroup: boolean
   /** Whether the "Project sessions" sub-group is rendered inside the upper zone (Bot chat only). */
   showSessionsGroup: boolean
+  /** Whether the lower "Reference sessions" entry or matching sessions group is rendered (non-Bot chats). */
+  showWorkspaceSessionsGroup: boolean
 }
 
 /**
@@ -56,6 +62,19 @@ export interface MentionMenuLayout {
  * resources sit below it without duplicate or orphaned dividers.
  */
 export function resolveMentionMenuLayout(input: MentionMenuLayoutInput): MentionMenuLayout {
+  if (input.sessionBrowseMode) {
+    return {
+      showTopZone: false,
+      showBottomZone: true,
+      showDivider: false,
+      showReferenceFilesHeading: false,
+      showBotsGroup: false,
+      showAgentsGroup: false,
+      showSessionsGroup: false,
+      showWorkspaceSessionsGroup: true,
+    }
+  }
+
   if (input.fileBrowseMode) {
     return {
       showTopZone: false,
@@ -65,6 +84,7 @@ export function resolveMentionMenuLayout(input: MentionMenuLayoutInput): Mention
       showBotsGroup: false,
       showAgentsGroup: false,
       showSessionsGroup: false,
+      showWorkspaceSessionsGroup: false,
     }
   }
 
@@ -75,7 +95,10 @@ export function resolveMentionMenuLayout(input: MentionMenuLayoutInput): Mention
   const showTopZone = showSessionsGroup || showBotsGroup || showAgentsGroup
 
   const hasFileSection = input.hasBrowseFilesEntry || input.fileCount > 0
-  const showBottomZone = hasFileSection || input.browserTabCount > 0 || input.pluginVisible
+  const showWorkspaceSessionsGroup =
+    !input.inBotChat && (Boolean(input.hasBrowseSessionsEntry) || input.sessionCount > 0)
+  const showBottomZone =
+    hasFileSection || showWorkspaceSessionsGroup || input.browserTabCount > 0 || input.pluginVisible
   const showDivider = showTopZone && showBottomZone
 
   return {
@@ -86,6 +109,7 @@ export function resolveMentionMenuLayout(input: MentionMenuLayoutInput): Mention
     showBotsGroup,
     showAgentsGroup,
     showSessionsGroup,
+    showWorkspaceSessionsGroup,
   }
 }
 
@@ -152,7 +176,8 @@ export interface MentionBreadcrumbTrail {
   fullPath: string
 }
 
-export type MentionArrowAction = 'none' | 'enter_browse_files' | 'enter_folder' | 'navigate_up'
+export type MentionArrowAction =
+  'none' | 'enter_browse_files' | 'enter_browse_sessions' | 'enter_folder' | 'navigate_up'
 
 /** Normalizes a workspace-relative path to slash-separated form without leading/trailing slashes. */
 export function normalizeWorkspacePath(raw: string): string {
@@ -342,8 +367,10 @@ export function resolveMentionArrowNavigation(input: {
   caret: number | null
   query: string
   fileBrowseMode: boolean
+  sessionBrowseMode?: boolean
   hasBrowseFolder: boolean
   activeIsBrowseFiles: boolean
+  activeIsBrowseSessions?: boolean
   activeIsFolder: boolean
 }): MentionArrowAction {
   if (!input.mentionOpen || input.composing || input.modified) return 'none'
@@ -353,11 +380,15 @@ export function resolveMentionArrowNavigation(input: {
   if (input.key === 'ArrowRight') {
     if (input.activeIsFolder) return 'enter_folder'
     if (input.activeIsBrowseFiles) return 'enter_browse_files'
+    if (input.activeIsBrowseSessions) return 'enter_browse_sessions'
     return 'none'
   }
 
   // `ArrowLeft` only navigates up when there is no active filter query to move the caret through.
-  if (input.query === '' && (input.fileBrowseMode || input.hasBrowseFolder)) {
+  if (
+    input.query === '' &&
+    (input.fileBrowseMode || Boolean(input.sessionBrowseMode) || input.hasBrowseFolder)
+  ) {
     return 'navigate_up'
   }
   return 'none'

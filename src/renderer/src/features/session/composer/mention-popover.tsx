@@ -9,7 +9,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import type { DelegateTargetAgent } from '@shared/agent-host'
 import { isFullAccessMode } from '@shared/agents'
-import type { GrantedBotSessionRow } from '@shared/bot-session-mentions'
+import type { MentionableSessionRow } from '@shared/bot-session-mentions'
 import {
   buildMentionBreadcrumbs,
   relativeMentionDir,
@@ -204,6 +204,77 @@ export function MentionHeading({
   )
 }
 
+/** Header bar for the dedicated "Reference sessions" browse view inside `@`. */
+export function SessionBrowseHeading({ id, onBack }: { id: string; onBack?: () => void }) {
+  const { t } = useTranslation('composer')
+  return (
+    <div
+      id={id}
+      data-mention-sessions-heading=""
+      className="-mx-1.25 mb-1 flex h-7.5 shrink-0 items-center justify-between gap-2 border-b border-subtle px-2.5 pb-0.5 text-small font-medium text-tertiary"
+    >
+      <span className="flex min-w-0 items-center gap-1.5 truncate">
+        {onBack && (
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={t('mentions.browseFilesBack')}
+            title={t('mentions.browseFilesBack')}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={onBack}
+            className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-tertiary transition-colors hover:bg-hover hover:text-primary"
+          >
+            <Glyph icon={ArrowLeft01Icon} className="size-3.5" />
+          </button>
+        )}
+        <span className="truncate text-secondary">{t('mentions.referenceSessions')}</span>
+      </span>
+      <span className="shrink-0 text-caption font-normal text-tertiary whitespace-nowrap">
+        {t('mentions.referenceSessionsHint')}
+      </span>
+    </div>
+  )
+}
+
+/** Clickable "Reference sessions" entry row that opens session search & browsing inside `@`. */
+export function BrowseSessionsMentionItem({
+  id,
+  count,
+  highlighted,
+  onHighlight,
+  onChoose,
+}: {
+  id: string
+  count: number
+  highlighted: boolean
+  onHighlight: () => void
+  onChoose: () => void
+}) {
+  const { t } = useTranslation('composer')
+  const subtitle =
+    count > 0 ? t('mentions.browseSessionsCount', { count }) : t('mentions.browseSessionsHint')
+  return (
+    <div
+      role="option"
+      id={id}
+      aria-selected={highlighted}
+      data-highlighted={highlighted ? '' : undefined}
+      data-mention-browse-sessions=""
+      onMouseDown={(event) => event.preventDefault()}
+      onMouseMove={onHighlight}
+      onClick={onChoose}
+      className="flex min-h-7.5 cursor-default items-center gap-2.25 rounded-md px-2 text-menu outline-none select-none data-highlighted:bg-selected"
+    >
+      <Glyph icon={BubbleChatIcon} className="size-3.75 shrink-0 text-icon" />
+      <span className="min-w-0 flex-1 truncate">
+        <span className="font-medium text-primary">{t('mentions.referenceSessions')}</span>
+        <span className="pl-2 text-hint text-tertiary">{subtitle}</span>
+      </span>
+      <Glyph icon={ArrowRight01Icon} className="size-3.5 shrink-0 text-tertiary" />
+    </div>
+  )
+}
+
 /** Clickable "Reference files" entry row that opens workspace file & folder browsing inside `@`. */
 export function BrowseFilesMentionItem({
   id,
@@ -319,7 +390,7 @@ export function DelegateAgentMentionItem({
   )
 }
 
-/** A granted project session row in a Bot chat's `@` menu. */
+/** A session row in the `@` mention menu (granted project sessions in Bot chats or user sessions). */
 export function ProjectSessionMentionItem({
   id,
   row,
@@ -328,27 +399,33 @@ export function ProjectSessionMentionItem({
   onChoose,
 }: {
   id: string
-  row: GrantedBotSessionRow
+  row: MentionableSessionRow
   highlighted: boolean
   onHighlight: () => void
-  onChoose: (row: GrantedBotSessionRow) => void
+  onChoose: (row: MentionableSessionRow) => void
 }) {
   const { t } = useTranslation('composer')
-  const statusLabel = row.needsApproval
-    ? t('mentions.sessionNeedsApproval')
-    : row.running
-      ? t('mentions.sessionRunning')
-      : t('mentions.sessionIdle')
-  const statusDotClass = row.needsApproval
-    ? 'bg-warning'
-    : row.running
-      ? 'bg-success'
-      : 'bg-tertiary/45'
-  const statusTextClass = row.needsApproval
-    ? 'text-warning'
-    : row.running
-      ? 'text-success'
-      : 'text-tertiary'
+  const statusLabel = row.archived
+    ? t('mentions.sessionArchived')
+    : row.needsApproval
+      ? t('mentions.sessionNeedsApproval')
+      : row.running
+        ? t('mentions.sessionRunning')
+        : t('mentions.sessionIdle')
+  const statusDotClass = row.archived
+    ? 'bg-tertiary/30'
+    : row.needsApproval
+      ? 'bg-warning'
+      : row.running
+        ? 'bg-success'
+        : 'bg-tertiary/45'
+  const statusTextClass = row.archived
+    ? 'text-tertiary'
+    : row.needsApproval
+      ? 'text-warning'
+      : row.running
+        ? 'text-success'
+        : 'text-tertiary'
   return (
     <div
       role="option"
@@ -675,6 +752,8 @@ export function MentionFooter({
   activeRow = null,
   suppressNoProject = false,
   browseMode = false,
+  sessionBrowseMode = false,
+  sessionRowCount = 0,
   browseFolder = null,
   query = '',
 }: {
@@ -683,11 +762,48 @@ export function MentionFooter({
   activeRow?: MentionRow | null
   suppressNoProject?: boolean
   browseMode?: boolean
+  sessionBrowseMode?: boolean
+  sessionRowCount?: number
   browseFolder?: MentionBrowseFolder | null
   query?: string
 }) {
   const { t } = useTranslation('composer')
   const { files } = list
+
+  if (sessionBrowseMode) {
+    const emptyNote =
+      sessionRowCount === 0
+        ? query.trim() === ''
+          ? t('mentions.emptySessions')
+          : t('mentions.noSessionMatch')
+        : null
+    return (
+      <>
+        {emptyNote && (
+          <p className="shrink-0 px-3 py-3 text-center text-small text-tertiary">{emptyNote}</p>
+        )}
+        <div className="-mx-1.25 mt-1 -mb-1.25 shrink-0 border-t border-subtle bg-subtle">
+          <div
+            data-mention-kbd-footer=""
+            className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2.5 py-1.5 text-caption text-tertiary"
+          >
+            {sessionRowCount > 0 && (
+              <span className="flex items-center gap-1.5 whitespace-nowrap">
+                <MentionKbd>↵</MentionKbd>
+                <span>{t('mentions.kbdSelectSession')}</span>
+              </span>
+            )}
+            <span className="ml-auto flex items-center gap-2 whitespace-nowrap">
+              <span className="flex items-center gap-1">
+                <MentionKbd>←</MentionKbd>
+                <span>{t('mentions.kbdBackMenu')}</span>
+              </span>
+            </span>
+          </div>
+        </div>
+      </>
+    )
+  }
 
   if (browseMode) {
     if (!files) {

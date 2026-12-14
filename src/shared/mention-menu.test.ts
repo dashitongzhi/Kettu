@@ -38,6 +38,7 @@ describe('resolveMentionMenuLayout', () => {
       showBotsGroup: true,
       showAgentsGroup: true,
       showSessionsGroup: false,
+      showWorkspaceSessionsGroup: false,
     })
   })
 
@@ -85,6 +86,7 @@ describe('resolveMentionMenuLayout', () => {
       showBotsGroup: false,
       showAgentsGroup: false,
       showSessionsGroup: false,
+      showWorkspaceSessionsGroup: false,
     })
   })
 
@@ -110,6 +112,7 @@ describe('resolveMentionMenuLayout', () => {
       showBotsGroup: true,
       showAgentsGroup: false,
       showSessionsGroup: true,
+      showWorkspaceSessionsGroup: false,
     })
 
     const emptyBotWithoutFiles = resolveMentionMenuLayout({
@@ -148,6 +151,56 @@ describe('resolveMentionMenuLayout', () => {
     expect(layout.showBottomZone).toBe(true)
     expect(layout.showDivider).toBe(false)
     expect(layout.showReferenceFilesHeading).toBe(true)
+    expect(layout.showWorkspaceSessionsGroup).toBe(false)
+  })
+
+  it('shows workspace sessions below the divider in normal chats and isolates them in session browse mode', () => {
+    const withEntry = resolveMentionMenuLayout({
+      inBotChat: false,
+      fileBrowseMode: false,
+      sessionBrowseMode: false,
+      botCount: 0,
+      agentCount: 2,
+      sessionCount: 0,
+      showEmptySessionsNote: false,
+      hasBrowseFilesEntry: false,
+      hasBrowseSessionsEntry: true,
+      fileCount: 0,
+      browserTabCount: 0,
+      pluginVisible: false,
+    })
+
+    expect(withEntry.showTopZone).toBe(true)
+    expect(withEntry.showBottomZone).toBe(true)
+    expect(withEntry.showDivider).toBe(true)
+    expect(withEntry.showSessionsGroup).toBe(false)
+    expect(withEntry.showWorkspaceSessionsGroup).toBe(true)
+
+    const browse = resolveMentionMenuLayout({
+      inBotChat: false,
+      fileBrowseMode: false,
+      sessionBrowseMode: true,
+      botCount: 2,
+      agentCount: 3,
+      sessionCount: 5,
+      showEmptySessionsNote: false,
+      hasBrowseFilesEntry: true,
+      hasBrowseSessionsEntry: false,
+      fileCount: 10,
+      browserTabCount: 2,
+      pluginVisible: true,
+    })
+
+    expect(browse).toEqual({
+      showTopZone: false,
+      showBottomZone: true,
+      showDivider: false,
+      showReferenceFilesHeading: false,
+      showBotsGroup: false,
+      showAgentsGroup: false,
+      showSessionsGroup: false,
+      showWorkspaceSessionsGroup: true,
+    })
   })
 })
 
@@ -486,6 +539,26 @@ describe('resolveMentionArrowNavigation', () => {
         ...base,
         key: 'ArrowLeft',
         fileBrowseMode: true,
+        hasBrowseFolder: false,
+      }),
+    ).toBe('navigate_up')
+
+    expect(
+      resolveMentionArrowNavigation({
+        ...base,
+        key: 'ArrowRight',
+        fileBrowseMode: false,
+        activeIsBrowseSessions: true,
+        activeIsFolder: false,
+      }),
+    ).toBe('enter_browse_sessions')
+
+    expect(
+      resolveMentionArrowNavigation({
+        ...base,
+        key: 'ArrowLeft',
+        fileBrowseMode: false,
+        sessionBrowseMode: true,
         hasBrowseFolder: false,
       }),
     ).toBe('navigate_up')

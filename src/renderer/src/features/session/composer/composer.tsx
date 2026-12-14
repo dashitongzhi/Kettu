@@ -597,8 +597,9 @@ export function Composer({
       return true
     }
     const taken = box.take()
+    const expandedQuestion = serializeSessionMentionsPrompt(question, taken.sessionMentions)
     openSideChat(sessionId)
-    if (question !== '') {
+    if (expandedQuestion !== '') {
       const override = sideOverride(sessionId)
       const askOverrides = {
         ...(override.model ? { model: override.model } : {}),
@@ -607,7 +608,7 @@ export function Composer({
       }
       askSide(
         sessionId,
-        question,
+        expandedQuestion,
         null,
         override.agentId ?? undefined,
         undefined,
@@ -820,7 +821,8 @@ export function Composer({
           : rawFilePath || item.name
       return [{ path: displayPath, folder: att.type === 'folder' }]
     })
-    const withResources = formatBotHandoffResources(parsed.body, resources)
+    const withSessions = serializeSessionMentionsPrompt(parsed.body, taken.sessionMentions)
+    const withResources = formatBotHandoffResources(withSessions, resources)
     const withBrowser = formatBrowserAnnotationsPrompt(withResources, taken.browserAnnotations)
     const handoffText = formatAttachedArtifactsPrompt(withBrowser, taken.artifacts)
     useBotsStore

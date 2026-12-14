@@ -4,14 +4,22 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { create } from 'zustand'
-import type { DelegateAgentStatus, DelegateTargetAgent } from '@shared/agent-host'
+import type {
+  DelegateAgentStatus,
+  DelegateTargetAgent,
+  Project,
+  SessionSummary,
+} from '@shared/agent-host'
 import type { AgentId } from '@shared/agents'
+import type { HostsStatus } from '@shared/remote/hosts'
 import {
   filterGrantedBotSessions,
+  filterMentionableSessions,
   SESSION_MENTION_LIMIT,
   sessionMentionToken,
   type BotSessionMentionCandidate,
   type GrantedBotSessionRow,
+  type MentionableSessionRow,
   type SessionMentionRef,
 } from '@shared/bot-session-mentions'
 import { isBotPlaceGrant, type BotView } from '@shared/bots'
@@ -161,6 +169,62 @@ function normalizePlatform(raw: string | undefined): Platform | null {
 }
 
 const NO_SESSIONS: GrantedBotSessionRow[] = []
+const NO_MENTIONABLE_SESSIONS: MentionableSessionRow[] = []
+
+function buildSessionMentionCandidates(
+  sessionsById: Record<string, SessionSummary>,
+  projects: readonly Project[] | null,
+  hostsStatus: HostsStatus | null,
+): BotSessionMentionCandidate[] {
+  const hostNames = new Map<string, string>()
+  const hostPlatforms = new Map<string, Platform>()
+  for (const entry of hostsStatus?.hosts ?? []) {
+    if (entry.name?.trim()) hostNames.set(entry.id, entry.name.trim())
+    const platform = normalizePlatform(entry.platform)
+    if (platform) hostPlatforms.set(entry.id, platform)
+  }
+
+  const projectNames = new Map<string, string>()
+  for (const proj of projects ?? []) {
+    projectNames.set(proj.path, proj.name)
+    for (const extra of proj.folders ?? []) {
+      if (!projectNames.has(extra)) projectNames.set(extra, proj.name)
+    }
+  }
+
+  const candidates: BotSessionMentionCandidate[] = []
+  for (const summary of Object.values(sessionsById)) {
+    const clientHostId = hostOfPath(summary.projectPath)
+    const rawPath = hostPath(summary.projectPath)
+    const rawOwner = summary.projectOwner ? hostPath(summary.projectOwner) : null
+    const projectName =
+      projectNames.get(summary.projectPath) ??
+      (summary.projectOwner ? projectNames.get(summary.projectOwner) : undefined) ??
+      null
+    const hostName = clientHostId !== null ? (hostNames.get(clientHostId) ?? null) : null
+
+    candidates.push({
+      sessionId: summary.id,
+      title: summary.title,
+      origin: summary.origin,
+      status: summary.status,
+      attention: summary.attention,
+      permissionCount: summary.permissionCount,
+      archivedAt: summary.archivedAt,
+      scratch: summary.scratch,
+      prepared: Boolean(summary.prepared),
+      missing: summary.missing,
+      updatedAt: summary.updatedAt,
+      clientHostId,
+      projectPath: rawPath,
+      projectOwnerPath: rawOwner,
+      projectName,
+      hostName,
+      platform: inferPlatform(clientHostId, rawPath, hostPlatforms),
+    })
+  }
+  return candidates
+}
 
 /**
  * Active/recent unarchived user sessions inside projects granted to `botId`, filtered by the
@@ -205,54 +269,7 @@ export function useBotGrantedSessions(
       }
     }
 
-    const hostNames = new Map<string, string>()
-    const hostPlatforms = new Map<string, Platform>()
-    for (const entry of hostsStatus?.hosts ?? []) {
-      if (entry.name?.trim()) hostNames.set(entry.id, entry.name.trim())
-      const platform = normalizePlatform(entry.platform)
-      if (platform) hostPlatforms.set(entry.id, platform)
-    }
-
-    const projectNames = new Map<string, string>()
-    for (const proj of projects ?? []) {
-      projectNames.set(proj.path, proj.name)
-      for (const extra of proj.folders ?? []) {
-        if (!projectNames.has(extra)) projectNames.set(extra, proj.name)
-      }
-    }
-
-    const candidates: BotSessionMentionCandidate[] = []
-    for (const summary of Object.values(sessionsById)) {
-      const clientHostId = hostOfPath(summary.projectPath)
-      const rawPath = hostPath(summary.projectPath)
-      const rawOwner = summary.projectOwner ? hostPath(summary.projectOwner) : null
-      const projectName =
-        projectNames.get(summary.projectPath) ??
-        (summary.projectOwner ? projectNames.get(summary.projectOwner) : undefined) ??
-        null
-      const hostName = clientHostId !== null ? (hostNames.get(clientHostId) ?? null) : null
-
-      candidates.push({
-        sessionId: summary.id,
-        title: summary.title,
-        origin: summary.origin,
-        status: summary.status,
-        attention: summary.attention,
-        permissionCount: summary.permissionCount,
-        archivedAt: summary.archivedAt,
-        scratch: summary.scratch,
-        prepared: Boolean(summary.prepared),
-        missing: summary.missing,
-        updatedAt: summary.updatedAt,
-        clientHostId,
-        projectPath: rawPath,
-        projectOwnerPath: rawOwner,
-        projectName,
-        hostName,
-        platform: inferPlatform(clientHostId, rawPath, hostPlatforms),
-      })
-    }
-
+    const candidates = buildSessionMentionCandidates(sessionsById, projects, hostsStatus)
     return filterGrantedBotSessions(candidates, {
       grants,
       botHomeHostId,
@@ -275,6 +292,88 @@ export function useBotGrantedSessions(
   ])
 
   return { bot, rows, hasGrants }
+}
+
+/**
+ * Referenceable user sessions for normal (non-Bot) composers, prioritized by unarchived and
+ * same-project status and filtered by the current `@` query (or `@session:` / `@conversation:`).
+ */
+export function useMentionableSessions({
+  enabled,
+  hostId,
+  projectPath,
+  excludeSessionId,
+  query,
+  limit,
+}: {
+  enabled: boolean
+  hostId: string | null
+  projectPath: string | null
+  excludeSessionId: string | null
+  query: string | null
+  limit: number
+}): {
+  rows: MentionableSessionRow[]
+  totalCount: number
+} {
+  const { t } = useTranslation('composer')
+  const active = enabled && query !== null
+  const sessionsById = useSessionsStore((s) => (active ? s.byId : null))
+  const projects = useProjectsStore((s) => (active ? s.projects : null))
+  const hostsStatus = useHostsStore((s) => (active ? s.status : null))
+  const untitledLabel = t('mentions.untitledSession')
+  const scratchLabel = t('mentions.noProjectSession')
+
+  return useMemo(() => {
+    if (!active || !sessionsById || query === null) {
+      return { rows: NO_MENTIONABLE_SESSIONS, totalCount: 0 }
+    }
+    const candidates = buildSessionMentionCandidates(sessionsById, projects, hostsStatus)
+    const rawCurrentProject = projectPath ? hostPath(projectPath) : null
+    const currentSummary = excludeSessionId ? sessionsById[excludeSessionId] : undefined
+    const rawCurrentOwner = currentSummary?.projectOwner
+      ? hostPath(currentSummary.projectOwner)
+      : null
+    const all = filterMentionableSessions(candidates, {
+      currentHostId: hostId,
+      currentProjectPath: rawCurrentProject,
+      currentProjectOwnerPath: rawCurrentOwner,
+      excludeSessionId,
+      query: '',
+      limit: candidates.length,
+      untitledLabel,
+      scratchLabel,
+    })
+    if (query.trim() === '') {
+      return {
+        rows: limit > 0 ? all.slice(0, limit) : NO_MENTIONABLE_SESSIONS,
+        totalCount: all.length,
+      }
+    }
+    const rows = filterMentionableSessions(candidates, {
+      currentHostId: hostId,
+      currentProjectPath: rawCurrentProject,
+      currentProjectOwnerPath: rawCurrentOwner,
+      excludeSessionId,
+      query,
+      limit,
+      untitledLabel,
+      scratchLabel,
+    })
+    return { rows, totalCount: all.length }
+  }, [
+    active,
+    sessionsById,
+    projects,
+    hostsStatus,
+    hostId,
+    projectPath,
+    excludeSessionId,
+    query,
+    limit,
+    untitledLabel,
+    scratchLabel,
+  ])
 }
 
 function provisionalAgentStatus(state: string): DelegateAgentStatus {
