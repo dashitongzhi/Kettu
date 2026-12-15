@@ -43,6 +43,9 @@ import {
   type SettingsFile,
   type ThinkingTranslationModel,
   type ZoomStep,
+  isToastPosition,
+  TOAST_POSITIONS,
+  type ToastPositionSetting,
 } from '@shared/settings'
 import type { AgentOptions, AgentStatus, LightAgent } from '@shared/agent-host'
 import type { AgentId } from '@shared/thread'
@@ -74,7 +77,7 @@ import {
   DropdownMenuTrigger,
 } from '@renderer/components/ui/dropdown-menu'
 import { Kbd } from '@renderer/components/ui/kbd'
-import { toast } from '@renderer/components/ui/toast'
+import { dismissToast, showToast, toast } from '@renderer/components/ui/toast'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { harnessReason, shortLabel } from '@renderer/features/agents/harness-problem'
 import { splitChoiceName } from '@renderer/features/session/composer/model-list'
@@ -1632,6 +1635,42 @@ export function NotificationSwitch({
         label={label}
         checked={checked}
         onChange={(v) => apply({ notifications: { [field]: v } })}
+      />
+    </>
+  )
+}
+
+export function NotificationToastPosition() {
+  const { t } = useTranslation('settings')
+  const raw = useSettings().notifications.toastPosition
+  const value: ToastPositionSetting = isToastPosition(raw)
+    ? raw
+    : DEFAULT_SETTINGS.notifications.toastPosition
+  const [apply, error] = useApply()
+  const previewIdRef = useRef<string | number | null>(null)
+  const handleChange = (next: ToastPositionSetting) => {
+    if (next === value) return
+    apply({ notifications: { toastPosition: next } })
+    if (previewIdRef.current !== null) dismissToast(previewIdRef.current)
+    previewIdRef.current = showToast(
+      t('notifications.toastPosition.preview', {
+        position: t(`notifications.toastPosition.options.${next}`),
+      }),
+      undefined,
+      { duration: 2400 },
+    )
+  }
+  return (
+    <>
+      <ControlError error={error} />
+      <Segmented
+        label={t('notifications.toastPosition.name')}
+        value={value}
+        options={TOAST_POSITIONS.map((pos) => ({
+          value: pos,
+          label: t(`notifications.toastPosition.options.${pos}`),
+        }))}
+        onChange={handleChange}
       />
     </>
   )

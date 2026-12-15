@@ -38,6 +38,7 @@ import {
   RUNNING_SENDS,
   THIS_COMPUTER_NAMES,
   THOUGHT_EXPAND_MODES,
+  TOAST_POSITIONS,
   TOKEN_UNITS,
   TRAY_ICON_STYLES,
   ZOOM_LEVELS,
@@ -1446,6 +1447,25 @@ const ENTRIES = {
     access: 'change',
     on: (ctx) => ctx.desktop && ctx.platform !== 'linux',
     ...flag('notifications', 'badge', (file) => file.notifications.badge),
+  },
+  'notifications.toast-position': {
+    section: 'notifications',
+    row: 'toast-position',
+    group: 'notifications.groups.how',
+    name: 'notifications.toastPosition.name',
+    description: 'notifications.toastPosition.description',
+    keywords: 'notifications.toastPosition.keywords',
+    part: 'desktop',
+    access: 'change',
+    ...pick(
+      'notifications',
+      'toastPosition',
+      (file) => file.notifications.toastPosition,
+      TOAST_POSITIONS.map((value) => ({
+        value,
+        label: { key: `notifications.toastPosition.options.${value}` },
+      })),
+    ),
   },
   // Which notices a plugin's channel gets is set on the plugin's page, so the list only points there.
   'notifications.plugin-channels': {

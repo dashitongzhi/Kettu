@@ -205,6 +205,14 @@ export function isSessionTitleConstraints(value: unknown): value is string {
 export const ISLAND_STYLES = ['auto', 'notch', 'pill'] as const
 export type IslandStyle = (typeof ISLAND_STYLES)[number]
 
+/** In-app toast stack placement within the active content area. */
+export const TOAST_POSITIONS = ['bottom-center', 'bottom-right', 'top-right', 'bottom-left'] as const
+export type ToastPositionSetting = (typeof TOAST_POSITIONS)[number]
+
+export function isToastPosition(value: unknown): value is ToastPositionSetting {
+  return typeof value === 'string' && (TOAST_POSITIONS as readonly string[]).includes(value)
+}
+
 /** How the model picker presents adjustable thinking effort levels. */
 export const EFFORT_STYLES = ['morph', 'vernier', 'spectrum', 'harmonic', 'classic'] as const
 export type EffortStyle = (typeof EFFORT_STYLES)[number]
@@ -328,6 +336,8 @@ export interface SettingsFile {
     island: boolean
     // macOS: cutout presentation style — auto-detect, top-attached notch, or floating pill
     islandStyle: IslandStyle
+    // In-app toast stack placement within the content area
+    toastPosition: ToastPositionSetting
   }
   // 按 Harness 存储：所选可执行文件、默认 Agent 的自定义名称/目录与可见性。
   // name: 默认 Agent 的自定义展示名，缺省时回退为 Harness 原名。
@@ -1001,6 +1011,7 @@ export const DEFAULT_SETTINGS: SettingsFile = {
     badge: true,
     island: true,
     islandStyle: 'auto',
+    toastPosition: 'bottom-center',
   },
   agents: {},
   addedAgents: [],

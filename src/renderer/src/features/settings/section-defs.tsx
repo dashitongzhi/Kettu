@@ -189,6 +189,7 @@ import {
   NewSessionListChoice,
   NotificationPreview,
   NotificationSwitch,
+  NotificationToastPosition,
   OpenAtLogin,
   OpenLinksIn,
   OutlineSummaries,
@@ -871,6 +872,12 @@ export function useNotificationsSection(): SectionDef {
       render: () => <NotificationSwitch field="badge" label={name} />,
     })
   }
+  rows.push({
+    id: 'toast-position',
+    setting: 'notifications.toast-position',
+    group: how,
+    render: () => <NotificationToastPosition />,
+  })
   rows.push(...channelRows)
   return {
     id: 'notifications',

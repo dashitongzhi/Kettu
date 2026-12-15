@@ -882,6 +882,18 @@
       "description": "等待你授权的会话。",
       "keywords": "角标 数字 badge"
     },
+    "toastPosition": {
+      "name": "应用内提示位置",
+      "description": "归档、撤销等应用内浮动提示条在内容区的显示位置。",
+      "keywords": "提示条 浮窗 位置 侧边 角落 底部 右下 右上 左下 toast position",
+      "preview": "应用内提示已移至{{position}}",
+      "options": {
+        "bottom-center": "底部居中",
+        "bottom-right": "右下角",
+        "top-right": "右上角",
+        "bottom-left": "左下角"
+      }
+    },
     "island": {
       "name": "灵动岛",
       "description": "需要你处理的事会从屏幕顶部的灵动岛里长出来，可以在那里直接回答。开着时，这几类不再发系统通知。",

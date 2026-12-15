@@ -42,6 +42,7 @@ import {
   DEFAULT_SETTINGS,
   EFFORT_STYLES,
   ISLAND_STYLES,
+  TOAST_POSITIONS,
   INBOX_MIN_FREE_BYTES_MAX,
   INBOX_MIN_FREE_BYTES_MIN,
   AGENT_COLORS,
@@ -733,6 +734,7 @@ const SECTION_FIELDS = {
     badge: isBoolean,
     island: isBoolean,
     islandStyle: oneOf(...ISLAND_STYLES),
+    toastPosition: oneOf(...TOAST_POSITIONS),
   },
   git: {
     backgroundFetch: isBoolean,

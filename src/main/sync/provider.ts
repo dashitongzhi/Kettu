@@ -166,6 +166,7 @@ export const PORTABLE_SETTINGS_KEYS = [
   'notifications.sounds',
   'notifications.badge',
   'notifications.island',
+  'notifications.toastPosition',
   'terminal.fontSize',
   'terminal.fontFamily',
   'terminal.ctrlCopyPaste',
@@ -567,6 +568,7 @@ export const CLIENT_PREFS_KEYS = [
   'appearance.conversationWidth',
   'appearance.zoom',
   'appearance.reduceMotion',
+  'notifications.toastPosition',
   'usage.tokenUnit',
   'usage.indicators',
 ] as const

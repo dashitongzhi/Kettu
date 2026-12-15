@@ -17,6 +17,8 @@ import {
 } from '@renderer/components/affect/toaster'
 import { createShellResizeDeferrer } from '@renderer/features/shell/shell-resize'
 import { useOverlayStore } from '@renderer/stores/overlays'
+import { useSettingsStore } from '@renderer/stores/settings'
+import { DEFAULT_SETTINGS, isToastPosition, type ToastPositionSetting } from '@shared/settings'
 
 /** What a toast reports, which picks its icon and its color. */
 export type ToastTone = 'success' | 'warning' | 'info'
@@ -314,6 +316,51 @@ export function useToastFloor(
   }, [slot, element, enabled])
 }
 
+export interface ToastFrameRect {
+  left: number
+  top: number
+  width: number
+  height: number
+  bottom: number
+}
+
+/** Computes the zero-height anchor strip geometry for the active toast position. */
+export function computeToastFrameStyle(
+  areaRect: ToastFrameRect | null,
+  floorTops: readonly number[],
+  position: ToastPositionSetting,
+): { inset: string; width: string; height: string } {
+  const isTop = position.startsWith('top-')
+  if (!areaRect) {
+    return {
+      inset: isTop ? '0 0 auto 0' : 'auto 0 0 0',
+      width: '',
+      height: '0px',
+    }
+  }
+  const { left, top, width, height, bottom } = areaRect
+  if (isTop) {
+    return {
+      inset: `${top}px auto auto ${left}px`,
+      width: `${width}px`,
+      height: '0px',
+    }
+  }
+  let floorTop = bottom
+  for (const candidate of floorTops) {
+    if (candidate < floorTop) floorTop = candidate
+  }
+  const clearance = Math.max(0, bottom - floorTop)
+  // Leave enough vertical room so toasts never crowd the top header or top overlays.
+  const minHeight = Math.min(height, 160)
+  const boxHeight = Math.max(minHeight, height - clearance)
+  return {
+    inset: `${top + boxHeight}px auto auto ${left}px`,
+    width: `${width}px`,
+    height: '0px',
+  }
+}
+
 /** The toasts' layer, mounted once at the app's root. */
 export function Toaster() {
   const { t } = useTranslation('common')
@@ -321,6 +368,10 @@ export function Toaster() {
   const shown = useSyncExternalStore(subscribe, anyOpen)
   const area = useSyncExternalStore(subscribeArea, currentArea)
   const floorElements = useSyncExternalStore(subscribeFloor, currentFloors)
+  const rawPosition = useSettingsStore((s) => s.settings.notifications.toastPosition)
+  const position: ToastPositionSetting = isToastPosition(rawPosition)
+    ? rawPosition
+    : DEFAULT_SETTINGS.notifications.toastPosition
   const frame = useRef<HTMLDivElement>(null)
   // A toast can cover the browser pane's native view when it overlaps it, without holding a
   // hover-peeking sidebar open.
@@ -328,32 +379,32 @@ export function Toaster() {
     useOverlayStore.getState().set(id, shown, { passive: true })
     return () => useOverlayStore.getState().set(id, false)
   }, [id, shown])
-  // The frame stays above dialogs and below open menus as a zero-height bottom anchor strip over
-  // the area so it never covers the viewport while still centring the inline toast stack.
+  // The frame stays above dialogs and below open menus as a zero-height anchor strip over the
+  // area so it never covers the viewport while still anchoring the inline toast stack.
   useLayoutEffect(() => {
     const box = frame.current
     if (!box) return
     if (!area) {
-      box.style.inset = 'auto 0 0 0'
-      box.style.width = ''
-      box.style.height = '0px'
+      const next = computeToastFrameStyle(null, [], position)
+      box.style.inset = next.inset
+      box.style.width = next.width
+      box.style.height = next.height
       return
     }
     const fit = () => {
-      const { left, top, width, height, bottom } = area.getBoundingClientRect()
-      let floorTop = bottom
-      for (const el of floorElements) {
-        if (!el.isConnected) continue
-        const rect = el.getBoundingClientRect()
-        if (rect.height > 0 && rect.top < floorTop) floorTop = rect.top
+      const rect = area.getBoundingClientRect()
+      const floorTops: number[] = []
+      if (!position.startsWith('top-')) {
+        for (const el of floorElements) {
+          if (!el.isConnected) continue
+          const floorRect = el.getBoundingClientRect()
+          if (floorRect.height > 0) floorTops.push(floorRect.top)
+        }
       }
-      const clearance = Math.max(0, bottom - floorTop)
-      // Leave enough vertical room so toasts never crowd the top header or top overlays.
-      const minHeight = Math.min(height, 160)
-      const boxHeight = Math.max(minHeight, height - clearance)
-      box.style.inset = `${top + boxHeight}px auto auto ${left}px`
-      box.style.width = `${width}px`
-      box.style.height = '0px'
+      const next = computeToastFrameStyle(rect, floorTops, position)
+      box.style.inset = next.inset
+      box.style.width = next.width
+      box.style.height = next.height
     }
     fit()
     const resizeDefer = createShellResizeDeferrer(area, fit)
@@ -375,7 +426,7 @@ export function Toaster() {
       shell?.removeEventListener('transitionend', onShellTransitionEnd)
       window.removeEventListener('resize', fit)
     }
-  }, [area, floorElements, shown])
+  }, [area, floorElements, shown, position])
   return (
     <div
       ref={frame}
@@ -384,7 +435,7 @@ export function Toaster() {
     >
       <AffectToaster
         inline
-        position="bottom-center"
+        position={position}
         label={t('toasts.region')}
         closeLabel={t('actions.dismiss')}
         overlayLayer={shown}

@@ -17,6 +17,7 @@ import {
   isCodeSize,
   isConversationWidth,
   isEffortStyle,
+  isToastPosition,
   isTokenUnit,
   normalizeAppIcon,
   normalizeTrayIconColor,
@@ -301,6 +302,9 @@ function merge(settings: SettingsFile, patch: SettingsPatch): SettingsFile {
     soundTiming: isNotificationSoundTiming(next.notifications.soundTiming)
       ? next.notifications.soundTiming
       : DEFAULT_SETTINGS.notifications.soundTiming,
+    toastPosition: isToastPosition(next.notifications.toastPosition)
+      ? next.notifications.toastPosition
+      : DEFAULT_SETTINGS.notifications.toastPosition,
     sounds: normalizeNotificationSounds(
       givenSounds
         ? { ...settings.notifications.sounds, ...givenSounds }
